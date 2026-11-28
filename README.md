@@ -65,7 +65,7 @@ copy the loader's `build/bundle/` contents into the engine directory containing
 
 ```text
 RetailExe/1.2/
-  dinput8.dll
+  winmm.dll
   kw_runtime.dll
   kw_engine.dll
   plugins/
@@ -76,8 +76,8 @@ RetailExe/1.2/
 
 Preserve your customized INI when upgrading; merge new settings from the template.
 Check `enabled` in the manifest and restart the game after changing settings.
-There is no `make install` target or install-directory variable.
-`BUNDLE_DIR` selects a dedicated staging directory, never a live game directory.
+Use `make install DESTDIR=/absolute/path/to/payload` to stage this component.
+`DESTDIR` and `BUNDLE_DIR` select dedicated payload directories, never a live game directory.
 
 The current documented build host is Linux. Compiler overrides are retained for
 a future documented native Windows build; that workflow is not yet qualified.
