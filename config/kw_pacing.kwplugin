@@ -6,3 +6,4 @@ enabled=1
 roles=any
 requires=
 after=
+early_probe=1

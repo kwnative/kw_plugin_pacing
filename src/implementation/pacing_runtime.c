@@ -4,11 +4,10 @@
 /* One process-local native wait owner for rendered and managed bot instances.
  * Only zero-duration waits are changed; simulation clocks are untouched. */
 #define WIN32_LEAN_AND_MEAN
-#define KWENGINE_USE_RUNTIME_RESOLVER
 #include <windows.h>
 #include <mmsystem.h>
 #include <kwf/plugin.h>
-#include <kwengine/engine_address.h>
+#include <kwengine/timing/game_layout.h>
 #include <kwpacing/integration/pacing_policy.h>
 #define PACING_PLUGIN_ID "pacing"
 #define PACING_CONFIG_FILE L"kw_pacing.ini"
@@ -17,7 +16,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
-#include <kwengine/detail/engine_client.inc>
+#include "archive_shadow.h"
+#include "refpack_hook.h"
 static const struct kwf_context *pacing_context;
 static uintptr_t pacing_wait_address;
 static struct kwpacing_policy pacing_policy;
@@ -41,6 +41,7 @@ static void WINAPI pacing_sleep(DWORD milliseconds)
 {
     DWORD forwarded = (!milliseconds && zero_sleep_delay_ms) ? 1u : milliseconds;
     LARGE_INTEGER begin, end;
+    kw_archive_shadow_verify();
     if (!pacing_diagnostics) {
         original_sleep(forwarded);
         return;
@@ -86,7 +87,7 @@ static uint32_t KWF_CALL prepare(const struct kwf_context *ctx)
 {
     wchar_t path[MAX_PATH];
     char line[192];
-    struct kwengine_resolution resolution;
+    GamePacingWait wait;
     if (ctx->role != KWF_ROLE_RENDERED && ctx->role != KWF_ROLE_HEADLESS)
         return KWF_UNSUPPORTED;
     pacing_context = ctx;
@@ -96,40 +97,47 @@ static uint32_t KWF_CALL prepare(const struct kwf_context *ctx)
         return KWF_ERROR;
     memcpy(separator + 1, PACING_CONFIG_FILE, sizeof(PACING_CONFIG_FILE));
     uint32_t enabled = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"enabled", 1, path);
+    uint32_t archive_shadow = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"archive_index_shadow", 0, path);
+    uint32_t archive_index = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"archive_index", 1, path);
+    uint32_t fast_refpack = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"fast_refpack", 1, path);
     zero_sleep_delay_ms = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"zero_sleep_delay_ms", 1, path);
     pacing_diagnostics = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"pacing_diagnostics", 0, path);
     timer_requested = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"timer1", 1, path);
-    if (enabled > 1 || zero_sleep_delay_ms > 1 || pacing_diagnostics > 1 || timer_requested > 1)
+    if (enabled > 1 || archive_shadow > 1 || archive_index > 1 || fast_refpack > 2 || zero_sleep_delay_ms > 1 || pacing_diagnostics > 1 || timer_requested > 1)
         return KWF_UNSUPPORTED;
     const wchar_t *role_section = ctx->role == KWF_ROLE_HEADLESS ? L"pacing.headless" : L"pacing.rendered";
     enabled = GetPrivateProfileIntW(role_section, L"enabled", enabled, path);
     zero_sleep_delay_ms = GetPrivateProfileIntW(role_section, L"zero_sleep_delay_ms", zero_sleep_delay_ms, path);
     pacing_diagnostics = GetPrivateProfileIntW(role_section, L"pacing_diagnostics", pacing_diagnostics, path);
     timer_requested = GetPrivateProfileIntW(role_section, L"timer1", timer_requested, path);
-    if (enabled > 1 || zero_sleep_delay_ms > 1 || pacing_diagnostics > 1 || timer_requested > 1)
+    archive_shadow = GetPrivateProfileIntW(role_section, L"archive_index_shadow", archive_shadow, path);
+    archive_index = GetPrivateProfileIntW(role_section, L"archive_index", archive_index, path);
+    fast_refpack = GetPrivateProfileIntW(role_section, L"fast_refpack", fast_refpack, path);
+    if (enabled > 1 || archive_shadow > 1 || archive_index > 1 || fast_refpack > 2 || zero_sleep_delay_ms > 1 || pacing_diagnostics > 1 || timer_requested > 1)
         return KWF_UNSUPPORTED;
+    if (fast_refpack) kw_refpack_prepare(ctx, fast_refpack);
     if (!enabled) {
+        if (archive_shadow || archive_index)
+            kw_archive_shadow_prepare(ctx, archive_shadow ? 1 : 2);
         ctx->host->log(ctx->owner, "disabled for this process role; native waits unchanged");
         return KWF_OK;
     }
-    /* Shared engine discovery happens before this plugin mutates anything.
-     * These reference IDs are resolved selectors, never candidate offsets. */
-    if (!kwengine_client_bind(ctx) || !kwengine_resolve((const void *)ctx->game_image, ctx->game_image_size, &resolution))
+    /* Resolve only the wait loop and its operands. Other plugins may safely
+     * modify unrelated engine routines without disabling native pacing. */
+    if (sizeof(original_sleep) != 4 ||
+        !resolve_game_pacing_wait_standalone((u8 *)ctx->game_image, ctx->game_image_size, &wait))
         return KWF_UNSUPPORTED;
-    const uintptr_t site = kwengine_va(0x5844b2U), sleep_import = kwengine_va(0xa0812cU);
-    static const unsigned char signature[] = {0x6a, 0x00, 0xff, 0x15, 0x2c, 0x81, 0xa0, 0x00, 0xe8, 0xee, 0xc0, 0x00, 0x00,
-                                              0x8b, 0xd8, 0x2b, 0x05, 0x6c, 0x4f, 0xbe, 0x00, 0x3b, 0xc7, 0x72, 0xe7};
-    if (sizeof(original_sleep) != 4 || !kwengine_code_span(site, sizeof(signature)) || !kwengine_is_data(sleep_import, 4) ||
-        kwengine_memcmp((const void *)site, signature, sizeof(signature)))
-        return KWF_UNSUPPORTED;
-    pacing_wait_address = site + 2;
+    pacing_wait_address = ctx->game_image + wait.instruction;
     memcpy(original_call, (const void *)pacing_wait_address, sizeof(original_call));
-    memcpy(&original_sleep, (const void *)sleep_import, sizeof(original_sleep));
-    if (!original_sleep)
+    memcpy(&original_sleep, (const void *)(ctx->game_image + wait.sleep_import), sizeof(original_sleep));
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    if (!kernel || (uintptr_t)original_sleep != (uintptr_t)GetProcAddress(kernel, "Sleep"))
         return KWF_UNSUPPORTED;
     uint32_t result = ctx->host->reserve(ctx->owner, pacing_wait_address, 6);
     if (result != KWF_OK)
         return result;
+    if (archive_shadow || archive_index)
+        kw_archive_shadow_prepare(ctx, archive_shadow ? 1 : 2);
     pacing_policy = (struct kwpacing_policy){sizeof(pacing_policy), zero_sleep_delay_ms ? 2u : 1u, 1};
     snprintf(line, sizeof(line), "native wait RVA=%08lx; zero waits forward Sleep(%lu); timer1=%lu",
              (unsigned long)(pacing_wait_address - ctx->game_image), (unsigned long)zero_sleep_delay_ms, (unsigned long)timer_requested);
@@ -138,8 +146,13 @@ static uint32_t KWF_CALL prepare(const struct kwf_context *ctx)
 }
 static uint32_t KWF_CALL activate(void)
 {
-    if (!pacing_wait_address)
-        return KWF_OK; /* Disabled role: no timer request and no patch. */
+    if (!pacing_wait_address) {
+        /* Archive indexing is independently configurable; disabling native
+         * wait pacing must not silently disable the archive option. */
+        kw_archive_shadow_activate();
+        kw_refpack_activate();
+        return KWF_OK;
+    }
     unsigned char replacement[6] = {0xE8, 0, 0, 0, 0, 0x90};
     uint32_t relative = (uint32_t)(uintptr_t)pacing_sleep - (uint32_t)(pacing_wait_address + 5u);
     memcpy(replacement + 1, &relative, 4);
@@ -158,7 +171,17 @@ static uint32_t KWF_CALL activate(void)
         timeEndPeriod(1);
         timer_active = FALSE;
     }
+    if (result == KWF_OK)
+        kw_archive_shadow_activate();
+    if (result == KWF_OK)
+        kw_refpack_activate();
     return result;
+}
+KWF_EXPORT uint32_t KWF_CALL KwPluginEarlyProbe(const struct kwf_context *ctx)
+{
+    if (!ctx || !ctx->host || !ctx->host->log) return KWF_ERROR;
+    kw_archive_shadow_early_probe(ctx);
+    return KWF_OK;
 }
 KWF_EXPORT const struct kwf_plugin *KWF_CALL KwPluginQuery(void)
 {

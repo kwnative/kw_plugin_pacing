@@ -6,6 +6,39 @@ Licensed under **GPLv3**, with a game interoperability permission. See
 
 Universal native-wait Sleep(1) and timer policy for human and bot processes.
 
+The BIG archive index is configured separately in `kw_pacing.ini`.
+`archive_index=1` enables indexed archive traversal by default, including
+wildcard searches. Unsupported or changed archive directories fall back to the
+game's original traversal.
+`archive_index_shadow=1` checks indexed candidates while always returning the
+original results, and takes precedence if both options are set. Shadow mode
+defaults to 0; set `archive_index=0` to use stock traversal. Archive settings
+work independently of the `enabled` native-wait setting.
+Changes apply after restarting the game. An upstream `kw-unchained.toml` or
+installer identity file beside the engine or loader conservatively disables
+this hook to avoid an overlapping upstream patch, including when that upstream
+installation has disabled the feature.
+The same plugin performs its upstream-marker check during the loader's optional
+early probe. Its normal pacing and archive patch preparation and activation
+still run in the normal phase. Use a modloader version that supports the
+`early_probe` manifest field.
+The index is rebuilt in memory and bounded; it does not write a persistent cache.
+The current implementation retains at most 64 archive slots and budgets an
+estimated 16 MiB for their index data. Allocation overhead and transient rebuild
+memory are additional. Unusual names and unsupported layouts use the stock path.
+The index has been tested in Wine; native Windows coverage remains limited.
+
+`fast_refpack=1` enables complete-buffer and guarded streaming
+command, literal, back-reference and final-window flush acceleration; unsupported cases use the game decoder.
+`fast_refpack=2` compares the complete-buffer candidate against the game and
+returns the game's result; streaming stays on the stock path. Both modes defer to
+an identified kw-unchained installation. The default is `1`; set it to `0` to
+use the stock decoder. Restart to change it.
+The complete-buffer path can retain up to 4 MiB of reusable scratch memory;
+if allocation fails, the buffer is busy, or a larger output is requested, it
+uses the bounded portable fallback. SSE2 is selected only when Windows reports
+it available; AVX2 is likewise selected only when supported by the OS and CPU.
+
 ## Layout and build
 
 Production implementation is under `src/`; supported/public or compatibility

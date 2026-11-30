@@ -5,26 +5,40 @@ KWMOD_SDK_ROOT ?= $(abspath $(REPO_ROOT)/../kw_modloader)
 include $(KWMOD_SDK_ROOT)/mk/plugin.mk
 .DEFAULT_GOAL := all
 CFLAGS := $(filter-out -Wpedantic,$(CFLAGS))
-PACING_SOURCES := src/pacing.c
+PACING_SOURCES := src/pacing.c src/implementation/archive_shadow.c src/implementation/archive_directory.c \
+                  src/implementation/archive_name_index.c src/implementation/archive_findnext_locator.c \
+                  src/implementation/refpack_decode.c src/implementation/refpack_hook.c
 PACING_OBJECTS := $(call objects,$(PACING_SOURCES))
 ALL_OBJECTS := $(sort $(PACING_OBJECTS))
 BIN_TARGETS := $(BIN_DIR)/kw_pacing.dll
 CONFIG_INPUTS := $(wildcard $(REPO_ROOT)/config/*)
 CONFIG_TARGETS := $(patsubst $(REPO_ROOT)/config/%,$(CONFIG_DIR)/%,$(CONFIG_INPUTS))
-.PHONY: all config developer clean
+.PHONY: all config developer clean check-archive-index check-refpack
 all: $(BIN_DIR)/kw_pacing.dll config
 developer: $(BIN_TARGETS) config
 config: $(CONFIG_TARGETS)
+check-archive-index:
+	@mkdir -p "$(BUILD_DIR)/tests"
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror src/implementation/archive_name_index.c tests/archive_name_index_test.c -o "$(BUILD_DIR)/tests/archive_name_index_test"
+	"$(BUILD_DIR)/tests/archive_name_index_test"
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror src/implementation/archive_findnext_locator.c tests/archive_findnext_locator_test.c -o "$(BUILD_DIR)/tests/archive_findnext_locator_test"
+	"$(BUILD_DIR)/tests/archive_findnext_locator_test"
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror src/implementation/archive_name_index.c src/implementation/archive_directory.c tests/archive_directory_test.c -o "$(BUILD_DIR)/tests/archive_directory_test"
+	"$(BUILD_DIR)/tests/archive_directory_test"
+check-refpack:
+	@mkdir -p "$(BUILD_DIR)/tests"
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror src/implementation/refpack_decode.c tests/refpack_decode_test.c -o "$(BUILD_DIR)/tests/refpack_decode_test"
+	"$(BUILD_DIR)/tests/refpack_decode_test"
 $(CONFIG_DIR)/%: $(REPO_ROOT)/config/%
 	@mkdir -p "$(@D)"
 	cp "$<" "$@"
-ENGINE_ARTIFACTS := $(KWMOD_ENGINE_DLL)
+ENGINE_ARTIFACTS := $(KWMOD_TIMING_LIB)
 include $(KWMOD_SDK_ROOT)/mk/sdk_dependencies.mk
 $(ENGINE_ARTIFACTS): | $(SDK_ARTIFACT_STAMP)
 	@test -f "$@"
-$(BIN_DIR)/kw_pacing.dll: $(PACING_OBJECTS) $(KWMOD_ENGINE_DLL)
+$(BIN_DIR)/kw_pacing.dll: $(PACING_OBJECTS) $(KWMOD_TIMING_LIB)
 	@mkdir -p "$(@D)"
-	$(WINDOWS_CC) $(DLL_FLAGS) $(PACING_OBJECTS) -lwinmm -o "$@"
+	$(WINDOWS_CC) $(DLL_FLAGS) $(PACING_OBJECTS) $(KWMOD_TIMING_LIB) -lwinmm -o "$@"
 clean:
 	$(RM) $(BIN_TARGETS) $(ALL_OBJECTS) $(ALL_OBJECTS:.o=.d) $(CONFIG_TARGETS)
 -include $(ALL_OBJECTS:.o=.d)
