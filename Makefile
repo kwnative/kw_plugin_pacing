@@ -29,6 +29,18 @@ check-refpack:
 	@mkdir -p "$(BUILD_DIR)/tests"
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror src/implementation/refpack_decode.c tests/refpack_decode_test.c -o "$(BUILD_DIR)/tests/refpack_decode_test"
 	"$(BUILD_DIR)/tests/refpack_decode_test"
+.PHONY: test-pacing-wait-windows test-pacing-wait-i386
+test-pacing-wait-windows: $(BUILD_DIR)/tests/test_pacing_wait_standalone.exe
+$(BUILD_DIR)/tests/test_pacing_wait_standalone.exe: $(REPO_ROOT)/tests/test_pacing_wait_standalone.c $(KWMOD_TIMING_LIB)
+	@mkdir -p "$(@D)"
+	$(WINDOWS_CC) $(CPPFLAGS) $(CFLAGS) -Wl,--image-base,0x20000000 "$<" "$(KWMOD_TIMING_LIB)" -o "$@"
+test-pacing-wait-i386:
+	@test -n "$(ENGINE_IMAGES)" || { echo 'Set ENGINE_IMAGES for private executable compatibility checks.' >&2; exit 2; }
+	@mkdir -p "$(BUILD_DIR)/tests"
+	$(CC) -m32 -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -D_WIN32 -DKWMOD_HOST_FIXTURE \
+	    -I"$(REPO_ROOT)/tests/platform/timing" -I"$(KWMOD_SDK_ROOT)/include" \
+	    "$(REPO_ROOT)/tests/test_pacing_wait_standalone.c" "$(KWMOD_SDK_ROOT)/src/timing/game_layout.c" -o "$(BUILD_DIR)/tests/test_pacing_wait_i386"
+	qemu-i386 "$(BUILD_DIR)/tests/test_pacing_wait_i386" $(ENGINE_IMAGES)
 $(CONFIG_DIR)/%: $(REPO_ROOT)/config/%
 	@mkdir -p "$(@D)"
 	cp "$<" "$@"
