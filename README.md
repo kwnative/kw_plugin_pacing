@@ -130,14 +130,14 @@ All settings are in `plugins/kw_pacing.ini`, beside this plugin:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | `1` | `0`: no hook, policy publication or timer request for this role. |
+| `enabled` | `1` | `0`: no native-wait hook, policy publication or timer request; archive/decoder options remain independent. |
 | `zero_sleep_delay_ms` | `1` | `1`: forward native Sleep(0) as Sleep(1); `0`: preserve Sleep(0). Nonzero waits are unchanged. |
 | `timer1` | `1` | Request Windows 1 ms resolution, balanced on failure/process teardown; failure retains stock resolution. |
 | `pacing_diagnostics` | `0` | Optional WAIT timing/CPU samples on the first actual calling thread. |
 
 `[pacing]` supplies universal defaults. Optional `[pacing.rendered]` and
 `[pacing.headless]` sections override individual keys. Missing override keys
-inherit the common section. Values are startup-only integers `0` or `1`.
+inherit the common section. Values are startup-only integers; native-wait switches are `0` or `1`.
 Managed bots select the loader's headless role even when their own renderer is
 enabled; this avoids loading human-controller plugins recursively. For example:
 
@@ -160,3 +160,6 @@ FPS automatically excludes a separately reserved wait through the generic
 patch broker. Its optional pacing-policy contract adds semantic checks, not a
 required runtime provider. Diagnostics go to the loader log: `kw_framework.log`
 for the human and `kw_framework-bot-<pid>.log` for each managed bot.
+
+Archive lookup and RefPack options, diagnostic builds and validation contracts
+are described in [archive lookup acceleration](docs/ARCHIVE_INDEX.md).

@@ -17,6 +17,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "archive_shadow.h"
+#include "archive_profile.h"
 #include "refpack_hook.h"
 static const struct kwf_context *pacing_context;
 static uintptr_t pacing_wait_address;
@@ -42,6 +43,7 @@ static void WINAPI pacing_sleep(DWORD milliseconds)
     DWORD forwarded = (!milliseconds && zero_sleep_delay_ms) ? 1u : milliseconds;
     LARGE_INTEGER begin, end;
     kw_archive_shadow_verify();
+    kw_archive_profile_poll(0);
     if (!pacing_diagnostics) {
         original_sleep(forwarded);
         return;
@@ -97,6 +99,7 @@ static uint32_t KWF_CALL prepare(const struct kwf_context *ctx)
         return KWF_ERROR;
     memcpy(separator + 1, PACING_CONFIG_FILE, sizeof(PACING_CONFIG_FILE));
     uint32_t enabled = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"enabled", 1, path);
+    uint32_t archive_diagnostics = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"archive_diagnostics", 0, path);
     uint32_t archive_shadow = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"archive_index_shadow", 0, path);
     uint32_t archive_index = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"archive_index", 1, path);
     uint32_t fast_refpack = GetPrivateProfileIntW(PACING_CONFIG_SECTION, L"fast_refpack", 1, path);
@@ -115,10 +118,20 @@ static uint32_t KWF_CALL prepare(const struct kwf_context *ctx)
     fast_refpack = GetPrivateProfileIntW(role_section, L"fast_refpack", fast_refpack, path);
     if (enabled > 1 || archive_shadow > 1 || archive_index > 1 || fast_refpack > 2 || zero_sleep_delay_ms > 1 || pacing_diagnostics > 1 || timer_requested > 1)
         return KWF_UNSUPPORTED;
-    if (fast_refpack) kw_refpack_prepare(ctx, fast_refpack);
+    archive_diagnostics = GetPrivateProfileIntW(role_section, L"archive_diagnostics", archive_diagnostics, path);
+    if (archive_diagnostics > 1) return KWF_UNSUPPORTED;
+    if (archive_diagnostics && !KW_ARCHIVE_DIAGNOSTICS_BUILD) {
+        ctx->host->log(ctx->owner, "archive diagnostics require a diagnostic build; normal behavior retained");
+        archive_diagnostics = 0;
+    }
+    kw_archive_profile_init(ctx, archive_diagnostics);
+    snprintf(line, sizeof(line), "CONFIG archive_index=%lu archive_shadow=%lu refpack=%lu role=%lu lookup=adaptive-v6",
+             (unsigned long)archive_index, (unsigned long)archive_shadow, (unsigned long)fast_refpack, (unsigned long)ctx->role);
+    kw_archive_profile_note(line);
+    if (fast_refpack || archive_diagnostics) kw_refpack_prepare(ctx, fast_refpack ? fast_refpack : 3);
     if (!enabled) {
-        if (archive_shadow || archive_index)
-            kw_archive_shadow_prepare(ctx, archive_shadow ? 1 : 2);
+        if (archive_shadow || archive_index || archive_diagnostics)
+            kw_archive_shadow_prepare(ctx, archive_shadow ? 1 : archive_index ? 2 : 3);
         ctx->host->log(ctx->owner, "disabled for this process role; native waits unchanged");
         return KWF_OK;
     }
@@ -136,8 +149,8 @@ static uint32_t KWF_CALL prepare(const struct kwf_context *ctx)
     uint32_t result = ctx->host->reserve(ctx->owner, pacing_wait_address, 6);
     if (result != KWF_OK)
         return result;
-    if (archive_shadow || archive_index)
-        kw_archive_shadow_prepare(ctx, archive_shadow ? 1 : 2);
+    if (archive_shadow || archive_index || archive_diagnostics)
+        kw_archive_shadow_prepare(ctx, archive_shadow ? 1 : archive_index ? 2 : 3);
     pacing_policy = (struct kwpacing_policy){sizeof(pacing_policy), zero_sleep_delay_ms ? 2u : 1u, 1};
     snprintf(line, sizeof(line), "native wait RVA=%08lx; zero waits forward Sleep(%lu); timer1=%lu",
              (unsigned long)(pacing_wait_address - ctx->game_image), (unsigned long)zero_sleep_delay_ms, (unsigned long)timer_requested);

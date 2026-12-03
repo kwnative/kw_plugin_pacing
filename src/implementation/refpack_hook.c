@@ -9,6 +9,7 @@
 #include "archive_shadow.h"
 #include "refpack_decode.h"
 #include "refpack_hook.h"
+#include "archive_profile.h"
 
 typedef int (__attribute__((thiscall)) *refpack_fn)(void *);
 static const struct kwf_context *host;
@@ -297,7 +298,7 @@ static int refpack_run(void *self)
     return 1;
 }
 
-static int __attribute__((fastcall)) refpack_hook(void *self, void *unused)
+static int __attribute__((fastcall)) refpack_hook_body(void *self, void *unused)
 {
     LARGE_INTEGER before, after, frequency;
     LONG count;
@@ -356,6 +357,15 @@ static int __attribute__((fastcall)) refpack_hook(void *self, void *unused)
     return result;
 }
 
+static int __attribute__((fastcall)) refpack_hook(void *self, void *unused)
+{
+    uint64_t begin = kw_archive_profile_begin();
+    int value = hook_mode == 3 ? stock(self) : refpack_hook_body(self, unused);
+    kw_archive_profile_end(KW_AP_REFPACK, begin);
+    kw_archive_profile_poll(0);
+    return value;
+}
+
 void kw_refpack_prepare(const struct kwf_context *ctx, unsigned mode)
 {
     static const unsigned char prefix[] = {0x55,0x8b,0xec,0x83,0xec,0x6c,0x89,0x4d,0xe4,0x8b,0x45,0xe4,
@@ -365,7 +375,7 @@ void kw_refpack_prepare(const struct kwf_context *ctx, unsigned mode)
     IMAGE_NT_HEADERS32 *nt;
     IMAGE_SECTION_HEADER *sections;
     unsigned matches = 0;
-    if (!ctx || (mode != 1 && mode != 2) || sizeof(void *) != 4 || ctx->game_image_size < 4096) return;
+    if (!ctx || (mode != 1 && mode != 2 && mode != 3) || sizeof(void *) != 4 || ctx->game_image_size < 4096) return;
     if (kw_archive_upstream_conflict(ctx)) {
         ctx->host->log(ctx->owner, "RefPack hook disabled: possible kw-unchained installation");
         return;
